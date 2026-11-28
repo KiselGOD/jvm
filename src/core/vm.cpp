@@ -3,6 +3,7 @@
 #include <iostream>
 
 #include "core/opcodes.h"
+#include "core/value.h"
 
 Value& VM::reg(int64_t index) {
     if (index < 0 || base + index >= STACK_SIZE) {
@@ -46,12 +47,14 @@ const std::vector<VM::Handler>& VM::handlers() {
 
         t[JMP] = [](VM& v, I i) { v.jump(i); };
         t[JZ] = [](VM& v, I i) {
-            if (v.reg(i.a()).asInt() == 0)
+            if (v.ia(i) == 0) {
                 v.jump(i);
+            }
         };
         t[JNZ] = [](VM& v, I i) {
-            if (v.reg(i.a()).asInt() != 0)
+            if (v.ia(i) != 0) {
                 v.jump(i);
+            }
         };
 
         t[ADD] = [](VM& v, I i) { v.setIntA(i, v.ib(i) + v.ic(i)); };
@@ -100,10 +103,10 @@ const std::vector<VM::Handler>& VM::handlers() {
             v.setFloatA(i, x);
         };
         t[PR] = [](VM& v, I i) {
-            std::cout << v.reg(i.a()).asInt() << "\n";
+            std::cout << v.ia(i) << "\n";
         };
         t[FPR] = [](VM& v, I i) {
-            std::cout << v.reg(i.a()).asFloat() << "\n";
+            std::cout << v.fa(i) << "\n";
         };
 
         t[CALL] = [](VM& v, I i) {
@@ -126,6 +129,30 @@ const std::vector<VM::Handler>& VM::handlers() {
             v.pc = f.returnPs;
         };
 
+        t[ALLOC] = [](VM& v, I i) {
+            v.setIntA(i, v.heap.alloc(v.ib(i)));
+        };
+
+        t[FREE] = [](VM& v, I i) {
+            v.heap.free(v.ia(i));
+        };
+
+        t[STORE8] = [](VM& v, I i) {
+            v.heap.write8(v.ia(i) + i.c(), v.ib(i));
+        };
+
+        t[LOAD8] = [](VM& v, I i) {
+            v.setIntA(i, v.heap.read8(v.ib(i) + i.c()));
+        };
+
+        t[STORE64] = [](VM& v, I i) {
+            v.heap.write64(v.ia(i) + i.c(), v.ib(i));
+        };
+
+        t[LOAD64] = [](VM& v, I i) {
+            v.setIntA(i, v.heap.read64(v.ib(i) + i.c()));
+        };
+
         return t;
     }();
     return t;
@@ -139,7 +166,11 @@ bool VM::step() {
         throw VMError("unknown opcode " + std::to_string(op), pc - 1, ins);
     }
 
-    handlers()[op](*this, ins);
+    try {
+        handlers()[op](*this, ins);
+    } catch (const HeapError& e) {
+        throw VMError(std::string("heap: ") + e.what(), pc - 1, ins);
+    }
 
     return !stoped;
 }

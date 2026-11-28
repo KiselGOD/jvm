@@ -7,8 +7,10 @@
 
 #include "core/program.h"
 #include "core/value.h"
+#include "heap/heap.h"
 
 constexpr int64_t STACK_SIZE = 256 * 256;
+constexpr int64_t HEAP_SIZE = 12345;
 
 class VMError : public std::runtime_error {
     size_t pc;
@@ -30,6 +32,7 @@ class VM {
     std::stack<Frame> frames;
 
     std::vector<Value> stack;
+    Heap heap;
 
     Program program;
     size_t pc = 0;
@@ -39,10 +42,14 @@ class VM {
     Value& reg(int64_t index);
     const Value& constant(int64_t index);
 
+    int64_t ia(const Instruction& i) { return reg(i.a()).asInt(); }
     int64_t ib(const Instruction& i) { return reg(i.b()).asInt(); }
     int64_t ic(const Instruction& i) { return reg(i.c()).asInt(); }
+
+    double fa(const Instruction& i) { return reg(i.a()).asFloat(); }
     double fb(const Instruction& i) { return reg(i.b()).asFloat(); }
     double fc(const Instruction& i) { return reg(i.c()).asFloat(); }
+
     void setIntA(const Instruction& i, int64_t v) { reg(i.a()) = Value::Int(v); }
     void setFloatA(const Instruction& i, double v) { reg(i.a()) = Value::Float(v); }
 
@@ -54,7 +61,7 @@ class VM {
     static const std::vector<Handler>& handlers();
 
 public:
-    explicit VM(const Program& program) : stack(STACK_SIZE), program(program) {}
+    explicit VM(const Program& program) : stack(STACK_SIZE), heap(HEAP_SIZE), program(program) {}
 
     bool step();
     void run();

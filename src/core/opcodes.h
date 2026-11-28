@@ -47,6 +47,9 @@ enum Opcode {
 
     ALLOC,
     FREE,
+
+    LOAD8,
+    STORE8,
     LOAD64,
     STORE64,
 
