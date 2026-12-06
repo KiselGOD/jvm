@@ -1,7 +1,9 @@
 #include "verifier.h"
 #include "core/opcodes.h"
 #include "core/program.h"
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <unordered_map>
 #include <vector>
 
@@ -52,11 +54,11 @@ const std::unordered_map<Opcode, OpInfo> op_table = {
     {RET,     {Format::Abc, true,  false, false, DCheck::None,     ControlFlow::Return,       {RegType::Any,   RegType::Any,   RegType::Any}}},
 
     {ALLOC,   {Format::Abc, true,  true,  false, DCheck::None,     ControlFlow::Normal,       {RegType::Any,   RegType::Int,   RegType::Any}}},
-    {FREE,    {Format::Abc, true,  false, false, DCheck::None,     ControlFlow::Normal,       {RegType::Int,   RegType::Any,   RegType::Any}}},
-    {LOAD8,   {Format::Abc, true,  true,  true,  DCheck::None,     ControlFlow::Normal,       {RegType::Any,   RegType::Int,   RegType::Any}}},
-    {STORE8,  {Format::Abc, true,  true,  true,  DCheck::None,     ControlFlow::Normal,       {RegType::Int,   RegType::Int,   RegType::Any}}},
-    {LOAD64,  {Format::Abc, true,  true,  true,  DCheck::None,     ControlFlow::Normal,       {RegType::Any,   RegType::Int,   RegType::Any}}},
-    {STORE64, {Format::Abc, true,  true,  true,  DCheck::None,     ControlFlow::Normal,       {RegType::Int,   RegType::Any,   RegType::Any}}},
+    {FREE,    {Format::Abc, true,  false, false, DCheck::None,     ControlFlow::Normal,       {RegType::Ptr,   RegType::Any,   RegType::Any}}},
+    {LOAD8,   {Format::Abc, true,  true,  true,  DCheck::None,     ControlFlow::Normal,       {RegType::Any,   RegType::Ptr,   RegType::Any}}},
+    {STORE8,  {Format::Abc, true,  true,  true,  DCheck::None,     ControlFlow::Normal,       {RegType::Ptr,   RegType::Int,   RegType::Any}}},
+    {LOAD64,  {Format::Abc, true,  true,  true,  DCheck::None,     ControlFlow::Normal,       {RegType::Any,   RegType::Ptr,   RegType::Any}}},
+    {STORE64, {Format::Abc, true,  true,  true,  DCheck::None,     ControlFlow::Normal,       {RegType::Ptr,   RegType::Any,   RegType::Any}}},
 };
 
 const OpInfo* instruction_info(Opcode op) {
@@ -144,12 +146,21 @@ std::vector<Edge> successors(size_t pc, const Instruction& ins, const OpInfo& in
 void write_result(const Program& program, const Instruction& ins, std::vector<RegType>& state) {
     switch(ins.opcode()) {
     case LI: case IN:
-    case ALLOC: case LOAD8:
-    case ADD: case SUB: case MUL: case DIV: case MOD: case NEG:
+    case LOAD8:
     case EQ:  case LT:  case LE:
     case FEQ: case FLT: case FLE:
     case F2I:
         state[ins.a()] = RegType::Int;
+        break;
+    case ALLOC:
+        state[ins.a()] = RegType::Ptr;
+        break;
+    case ADD: case SUB: case MUL: case DIV: case MOD:
+        state[ins.a()] = state[ins.b()] == RegType::Int &&
+            state[ins.c()] == RegType::Int ? RegType::Int : RegType::Any;
+        break;
+    case NEG:
+        state[ins.a()] = state[ins.b()] == RegType::Int ? RegType::Int : RegType::Any;
         break;
     case LF: case FIN:
     case FADD: case FSUB: case FMUL: case FDIV: case FNEG:
@@ -188,10 +199,15 @@ void Verifier::warning(size_t pc, const std::string& message) {
 
 std::vector<VerifyError> Verifier::verify() {
     errors.clear();
+    ptr_maps.clear();
     for(size_t pc = 0; pc < program.code.size(); pc++) 
         check_instruction(pc, program.code[pc]);
     check_program();
     return errors;
+}
+
+const Verifier::RootMap& Verifier::ptr_roots() const {
+    return ptr_maps;
 }
 
 void Verifier::check_unused_fields(size_t pc, const Instruction& ins, const OpInfo& info) {
@@ -326,6 +342,24 @@ void Verifier::check_types() {
     for(size_t pc = 0; pc < n; pc++) {
         if(!reached[pc]) continue;
         const Instruction& ins = program.code[pc];
+        const bool is_alloc = ins.opcode() == ALLOC;
+        const bool is_call = ins.opcode() == CALL;
+        if(!is_alloc && !is_call) continue;
+        const size_t count = is_alloc ? MAX_REGISTER + 1 : static_cast<size_t>(ins.a());
+        std::vector<uint64_t> roots;
+        for(size_t r = 0; r < count; r++) {
+            const RegType type = in_state[pc][r];
+            if(type == RegType::Ptr || type == RegType::Any) roots.push_back(r);
+        }
+        if(!roots.empty()) ptr_maps[pc] = roots;
+    }
+    for(auto& [pc, roots] : ptr_maps) {
+        std::sort(roots.begin(), roots.end());
+        roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
+    }
+    for(size_t pc = 0; pc < n; pc++) {
+        if(!reached[pc]) continue;
+        const Instruction& ins = program.code[pc];
         const OpInfo* info = instruction_info(ins.opcode());
         if(info) check_types_at(pc, ins, *info, in_state[pc]);
     }
@@ -340,7 +374,8 @@ void Verifier::check_types_at(size_t pc, const Instruction& ins, const OpInfo& i
             error(pc, std::string("register '") + field + "' not initialized");
             return;
         }
-        if(actual != expected)
+        const bool matched = actual == expected || (expected == RegType::Int && actual == RegType::Ptr);
+        if(!matched)
             error(pc, std::string("types of register '") + field + "' not matched");
     };
     if(info.use_a) check(ins.a(), info.regs.a, "a");
