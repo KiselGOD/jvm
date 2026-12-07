@@ -1,123 +1,68 @@
 #pragma once
 
-#include <cmath>
-#include <iostream>
+#include <stack>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
-#include "core/errors.h"
-#include "core/opcodes.h"
 #include "core/program.h"
 #include "core/value.h"
+#include "heap/heap.h"
 
-constexpr int64_t NUM_REGISTERS = 256;
+constexpr int64_t STACK_SIZE = 256 * 256;
+constexpr int64_t HEAP_SIZE = 12345;
+
+class VMError : public std::runtime_error {
+    size_t pc;
+    Instruction instr;
+
+public:
+    VMError(std::string text_, size_t pc_, Instruction instr_) : std::runtime_error(text_), pc(pc_), instr(instr_) {}
+
+    size_t getPc() const { return pc; }
+    Instruction getInstr() const { return instr; }
+};
+
+struct Frame {
+    size_t returnPs;
+    size_t returnBase;
+};
 
 class VM {
-    Value registers[NUM_REGISTERS];
+    std::stack<Frame> frames;
+
+    std::vector<Value> stack;
+    Heap heap;
 
     Program program;
-
     size_t pc = 0;
+    size_t base = 0;
+    bool stoped = false;
 
-    Value &reg(int64_t index) {
-        if (index < 0 || index >= NUM_REGISTERS) {
-            throw VMError("reg: index out of range", pc - 1,
-                          program.code[pc - 1]);
-        }
+    Value& reg(int64_t index);
+    const Value& constant(int64_t index);
 
-        return registers[index];
-    }
+    int64_t ia(const Instruction& i) { return reg(i.a()).asInt(); }
+    int64_t ib(const Instruction& i) { return reg(i.b()).asInt(); }
+    int64_t ic(const Instruction& i) { return reg(i.c()).asInt(); }
 
-    const Value &constant(int64_t index) {
-        if (index < 0 ||
-            index >= static_cast<int64_t>(program.constants.size())) {
-            throw VMError("constant: index out of range", pc - 1,
-                          program.code[pc - 1]);
-        }
+    double fa(const Instruction& i) { return reg(i.a()).asFloat(); }
+    double fb(const Instruction& i) { return reg(i.b()).asFloat(); }
+    double fc(const Instruction& i) { return reg(i.c()).asFloat(); }
 
-        return program.constants[index];
-    }
+    void setIntA(const Instruction& i, int64_t v) { reg(i.a()) = Value::Int(v); }
+    void setFloatA(const Instruction& i, double v) { reg(i.a()) = Value::Float(v); }
 
-  public:
-    VM(const Program &program_) : program(program_) {}
+    int64_t divisor(const Instruction& i);
+    void jump(const Instruction& i);
 
-    bool step() {
-        const Instruction &ins = program.code[pc++];
+    using Handler = void (*)(VM&, const Instruction&);
 
-        switch (ins.opcode()) {
-        case ADD:
-            reg(ins.a()) =
-                Value::Int(reg(ins.b()).asInt() + reg(ins.c()).asInt());
-            break;
-        case SUB:
-            reg(ins.a()) =
-                Value::Int(reg(ins.b()).asInt() - reg(ins.c()).asInt());
-            break;
-        case MUL:
-            reg(ins.a()) =
-                Value::Int(reg(ins.b()).asInt() * reg(ins.c()).asInt());
-            break;
-        case DIV:
-            reg(ins.a()) =
-                Value::Int(reg(ins.b()).asInt() / reg(ins.c()).asInt());
-            break;
-        case MOD:
-            reg(ins.a()) =
-                Value::Int(reg(ins.b()).asInt() % reg(ins.c()).asInt());
-            break;
-        case NEG:
-            reg(ins.a()) = Value::Int(-reg(ins.b()).asInt());
-            break;
-        case FADD:
-            reg(ins.a()) =
-                Value::Float(reg(ins.b()).asFloat() + reg(ins.c()).asFloat());
-            break;
-        case FSUB:
-            reg(ins.a()) =
-                Value::Float(reg(ins.b()).asFloat() - reg(ins.c()).asFloat());
-            break;
-        case FMUL:
-            reg(ins.a()) =
-                Value::Float(reg(ins.b()).asFloat() * reg(ins.c()).asFloat());
-            break;
-        case FDIV:
-            reg(ins.a()) =
-                Value::Float(reg(ins.b()).asFloat() / reg(ins.c()).asFloat());
-            break;
-        case FMOD:
-            reg(ins.a()) = Value::Float(
-                std::fmod(reg(ins.b()).asFloat(), reg(ins.c()).asFloat()));
-            break;
-        case FNEG:
-            reg(ins.a()) = Value::Float(-reg(ins.b()).asFloat());
-            break;
-        case LI:
-            reg(ins.a()) = Value::Int(ins.sd());
-            break;
-        case LK:
-            reg(ins.a()) = constant(ins.d());
-            break;
-        case MV:
-            reg(ins.a()) = reg(ins.b());
-            break;
-        case I2F:
-            reg(ins.a()) = Value::Float(reg(ins.b()).asInt());
-            break;
-        case F2I:
-            reg(ins.a()) = Value::Int(reg(ins.b()).asFloat());
-            break;
-        case PR:
-            std::cout << reg(ins.a()).toString() << "\n";
-            break;
-        case STP:
-            return false;
-        default:
-            throw VMError("step: no such opcode", pc - 1, program.code[pc - 1]);
-        }
+    static const std::vector<Handler>& handlers();
 
-        return true;
-    }
+public:
+    explicit VM(const Program& program) : stack(STACK_SIZE), heap(HEAP_SIZE), program(program) {}
 
-    void run() {
-        while (pc < program.code.size() && step())
-            ;
-    }
+    bool step();
+    void run();
 };

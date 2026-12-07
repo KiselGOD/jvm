@@ -23,7 +23,6 @@ enum Opcode {
     FSUB,
     FMUL,
     FDIV,
-    FMOD,
     FNEG,
 
     I2F,
@@ -43,8 +42,14 @@ enum Opcode {
     PR,
     FPR,
 
+    CALL,
+    RET,
+
     ALLOC,
     FREE,
+
+    LOAD8,
+    STORE8,
     LOAD64,
     STORE64,
 
