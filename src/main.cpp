@@ -1,32 +1,102 @@
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+
+#include "compiler/generator.h"
+#include "compiler/lexer.h"
+#include "compiler/parser.h"
 #include "core/vm.h"
+#include "loader/loader.h"
+#include "verifier/verifier.h"
 
-int main() {
-    std::vector<Instruction> ins;
+const char* USAGE =
+    "usage: vm [-S] [-W] [--no-verify] <file.go | file.vm>\n"
+    "  -S           print the program as .vm instead of running it\n"
+    "  -W           show verifier warnings\n"
+    "  --no-verify  skip the verifier\n";
 
-    Program prg;
+enum ExitCode {
+    EXIT_OK = 0,
+    EXIT_USAGE = 1,
+    EXIT_COMPILE = 2,
+    EXIT_VERIFY = 3,
+    EXIT_RUNTIME = 4,
+};
 
-    ins.push_back(Instruction::AD(LI, 1, 20));
-    ins.push_back(Instruction::AD(LI, 2, 6));
+Program compile(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) {
+        throw std::runtime_error("cannot open file");
+    }
+    std::stringstream source;
+    source << file.rdbuf();
+    return Generator().generate(Parser(Lexer(source.str()).tokenize()).parse());
+}
 
-    ins.push_back(Instruction::ABC(ADD, 3, 1, 2));
-    ins.push_back(Instruction::ABC(SUB, 4, 1, 2));
-    ins.push_back(Instruction::ABC(MUL, 5, 1, 2));
-    ins.push_back(Instruction::ABC(DIV, 6, 1, 2));
-    ins.push_back(Instruction::ABC(MOD, 7, 1, 2));
-    ins.push_back(Instruction::ABC(NEG, 8, 1));
+int main(int argc, char** argv) {
+    std::string input;
+    bool emit = false;
+    bool verify = true;
+    bool warnings = false;
 
-    ins.push_back(Instruction::ABC(PR, 3));
-    ins.push_back(Instruction::ABC(PR, 4));
-    ins.push_back(Instruction::ABC(PR, 5));
-    ins.push_back(Instruction::ABC(PR, 6));
-    ins.push_back(Instruction::ABC(PR, 7));
-    ins.push_back(Instruction::ABC(PR, 8));
+    for (int i = 1; i < argc; i++) {
+        std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            std::cout << USAGE;
+            return EXIT_OK;
+        } else if (arg == "-S") {
+            emit = true;
+        } else if (arg == "-W") {
+            warnings = true;
+        } else if (arg == "--no-verify") {
+            verify = false;
+        } else if (arg[0] != '-' && input.empty()) {
+            input = arg;
+        } else {
+            std::cerr << "error: unexpected argument '" << arg << "'\u005cn" << USAGE;
+            return EXIT_USAGE;
+        }
+    }
+    if (input.empty()) {
+        std::cerr << USAGE;
+        return EXIT_USAGE;
+    }
 
-    prg.code = ins;
+    Program program;
+    try {
+        program = input.ends_with(".go") ? compile(input) : load_program(input);
+    } catch (const std::exception& e) {
+        std::cerr << input << ": " << e.what() << "\n";
+        return EXIT_COMPILE;
+    }
 
-    VM vm(prg);
+    if (verify) {
+        bool ok = true;
+        for (const VerifyError& e : Verifier(program).verify()) {
+            if (e.severity == Severity::Error) {
+                std::cerr << "verify error at " << e.pc << ": " << e.message << "\n";
+                ok = false;
+            } else if (warnings) {
+                std::cerr << "verify warning at " << e.pc << ": " << e.message << "\n";
+            }
+        }
+        if (!ok) {
+            return EXIT_VERIFY;
+        }
+    }
 
-    vm.run();
+    if (emit) {
+        std::cout << program_to_text(program);
+        return EXIT_OK;
+    }
 
-    return 0;
+    try {
+        VM(program).run();
+    } catch (const VMError& e) {
+        std::cout.flush();
+        std::cerr << "runtime error at " << e.getPc() << ": " << e.what() << "\n";
+        return EXIT_RUNTIME;
+    }
+    return EXIT_OK;
 }

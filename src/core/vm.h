@@ -9,7 +9,8 @@
 #include "core/value.h"
 #include "heap/heap.h"
 
-constexpr int64_t STACK_SIZE = 256 * 256;
+constexpr size_t FRAME_SIZE = 256;
+constexpr size_t MAX_STACK_SIZE = 1 << 20;
 constexpr int64_t HEAP_SIZE = 12345;
 
 class VMError : public std::runtime_error {
@@ -46,22 +47,31 @@ class VM {
     int64_t ib(const Instruction& i) { return reg(i.b()).asInt(); }
     int64_t ic(const Instruction& i) { return reg(i.c()).asInt(); }
 
+    uint64_t ua(const Instruction& i) { return reg(i.a()).asUint(); }
+    uint64_t ub(const Instruction& i) { return reg(i.b()).asUint(); }
+    uint64_t uc(const Instruction& i) { return reg(i.c()).asUint(); }
+
     double fa(const Instruction& i) { return reg(i.a()).asFloat(); }
     double fb(const Instruction& i) { return reg(i.b()).asFloat(); }
     double fc(const Instruction& i) { return reg(i.c()).asFloat(); }
 
     void setIntA(const Instruction& i, int64_t v) { reg(i.a()) = Value::Int(v); }
+    void setUintA(const Instruction& i, uint64_t v) { reg(i.a()) = Value::Uint(v); }
     void setFloatA(const Instruction& i, double v) { reg(i.a()) = Value::Float(v); }
+
 
     int64_t divisor(const Instruction& i);
     void jump(const Instruction& i);
+    void growStack();
+    int64_t shift(const Instruction& i);
+    int width(const Instruction& i);
 
     using Handler = void (*)(VM&, const Instruction&);
 
     static const std::vector<Handler>& handlers();
 
 public:
-    explicit VM(const Program& program) : stack(STACK_SIZE), heap(HEAP_SIZE), program(program) {}
+    explicit VM(const Program& program) : stack(FRAME_SIZE), heap(HEAP_SIZE), program(program) {}
 
     bool step();
     void run();
